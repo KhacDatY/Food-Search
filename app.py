@@ -56,21 +56,11 @@ with tab1:
         st.warning("Cần ít nhất một trọng số > 0")
     elif up is not None or pick:
         if up is not None:
-            raw_bytes = up.read()
-            arr = load_image_bytes(raw_bytes)
+            arr = load_image_bytes(up.read())
             f = extract_all(arr); excl = None
-            query_key = f"up_{up.name}_{len(raw_bytes)}"
         else:
             f = extract_all(os.path.join(DATA_DIR, pick)); excl = int(eng.D["ids"][list(eng.D["path"]).index(pick)])
-            query_key = f"pick_{pick}"
         q = query_from_features(f)
-
-        # Quản lý trạng thái Relevance Feedback theo từng ảnh truy vấn
-        if st.session_state.get("rf_query_key") != query_key:
-            st.session_state["rf_query_key"] = query_key
-            st.session_state["rf_q"] = None
-            st.session_state["rf_w"] = None
-            st.session_state["rf_round"] = 0
 
         st.subheader("1. Ảnh truy vấn & tiền xử lý")
         c1, c2, c3 = st.columns(3)
@@ -103,50 +93,14 @@ with tab1:
             st.dataframe(pd.DataFrame([f["shape"]["hu"]], columns=[f"Hu{i+1}" for i in range(7)]).round(3), hide_index=True)
             st.dataframe(pd.DataFrame(f["shape"]["layout"].reshape(3, 3), index=["Tâm", "Giữa", "Rìa"], columns=["H", "S", "V"]).round(3))
 
-        active_q = st.session_state["rf_q"] if st.session_state.get("rf_q") is not None else q
-        active_w = st.session_state["rf_w"] if st.session_state.get("rf_w") is not None else W
-        rf_round = st.session_state.get("rf_round", 0)
-
-        st.subheader(f"3. Top-{k} ảnh giống nhất" + (f" (Vòng phản hồi #{rf_round})" if rf_round > 0 else ""))
-        if rf_round > 0:
-            st.info(
-                f"Đã tinh chỉnh bằng **Relevance Feedback (Rocchio)** — Trọng số tự điều chỉnh: "
-                f"Màu **{active_w['color']:.2f}** · Kết cấu **{active_w['texture']:.2f}** · Hình **{active_w['shape']:.2f}**"
-            )
-        res = eng.search(active_q, k=k, w=active_w, exclude_id=excl)
+        st.subheader(f"3. Top-{k} ảnh giống nhất")
+        res = eng.search(q, k=k, w=W, exclude_id=excl)
         cols = st.columns(k)
-        rel_indices, irrel_indices = [], []
         for col, r in zip(cols, res):
             img = cv2.imdecode(np.fromfile(os.path.join(DATA_DIR, r["path"]), np.uint8), cv2.IMREAD_COLOR)
             col.image(rgb(img), use_container_width=True)
             col.markdown(f"**#{r['rank']} {r['dish']}**  \nsim = **{r['similarity']:.3f}**  \nD = {r['distance']:.3f}")
             col.caption(f"màu {r['group']['color']:.2f} · kết cấu {r['group']['texture']:.2f} · hình {r['group']['shape']:.2f}")
-            fb = col.radio(
-                "Phản hồi",
-                ["Chưa chọn", "✅ Đúng", "❌ Sai"],
-                key=f"fb_{query_key}_r{rf_round}_{r['image_id']}",
-                horizontal=True,
-            )
-            if fb == "✅ Đúng":
-                rel_indices.append(r["index"])
-            elif fb == "❌ Sai":
-                irrel_indices.append(r["index"])
-
-        b1, b2, _ = st.columns([2, 1.5, 4])
-        if b1.button("🔄 Tìm kiếm lại (Relevance Feedback)", type="primary"):
-            if not rel_indices and not irrel_indices:
-                st.warning("Hãy chọn ít nhất 1 ảnh Đúng hoặc Sai trước khi tìm kiếm lại.")
-            else:
-                _, q_new, w_new = eng.relevance_feedback(active_q, rel_indices, irrel_indices, w=active_w, k=k, exclude_id=excl)
-                st.session_state["rf_q"] = q_new
-                st.session_state["rf_w"] = w_new
-                st.session_state["rf_round"] = rf_round + 1
-                st.rerun()
-        if rf_round > 0 and b2.button("↩️ Đặt lại phản hồi"):
-            st.session_state["rf_q"] = None
-            st.session_state["rf_w"] = None
-            st.session_state["rf_round"] = 0
-            st.rerun()
 
         st.subheader("4. Kết quả trung gian: tính độ tương đồng")
         df = pd.DataFrame([{"Hạng": r["rank"], "Ảnh": r["path"], "Món": r["dish"], **{f"d_{kk}": r["sub"][kk] for kk in FEATS},

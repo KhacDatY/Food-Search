@@ -14,7 +14,6 @@ SUBS = {  # nhóm -> {độ đo thành phần: trọng số trong nhóm}
 }
 DEFAULT_W = {"color": 0.5, "texture": 0.4, "shape": 0.1}
 FEATS = ["hsv_hist", "dominant", "moments", "lbp", "glcm", "edge_hist", "shape_sc", "hu", "layout"]
-HIST_FEATS = {"hsv_hist", "lbp", "edge_hist"}
 VEC_FEATS = ["moments", "glcm", "shape_sc", "hu", "layout"]
 EPS = 1e-9
 
@@ -109,40 +108,3 @@ class Engine:
                         "group": {g: float(groups[g][i]) for g in groups},
                         "sub": {kk: float(sd[kk][i]) for kk in FEATS}})
         return res
-
-    def relevance_feedback(self, q: dict, rel_indices: list[int], irrel_indices: list[int],
-                           w=None, k=5, exclude_id=None, alpha=1.0, beta=0.75, gamma=0.25):
-        """Phản hồi liên quan (Rocchio + tự động điều chỉnh trọng số nhóm theo ảnh Đúng/Sai)."""
-        w_base = dict(w or DEFAULT_W)
-        q_new = {kk: q[kk].copy() for kk in FEATS}
-        if not rel_indices and not irrel_indices:
-            return self.search(q_new, k=k, w=w_base, exclude_id=exclude_id), q_new, w_base
-
-        # 1) Cập nhật vector truy vấn theo công thức Rocchio
-        for kk in HIST_FEATS | set(VEC_FEATS):
-            vec = alpha * q[kk]
-            if rel_indices:
-                vec = vec + beta * self.D[kk][rel_indices].mean(axis=0)
-            if irrel_indices:
-                vec = vec - gamma * self.D[kk][irrel_indices].mean(axis=0)
-            if kk in HIST_FEATS:
-                vec = np.clip(vec, 0.0, None)
-                s = vec.sum()
-                if s > EPS:
-                    vec = vec / s
-            q_new[kk] = vec
-
-        # 2) Điều chỉnh trọng số nhóm đặc trưng: tăng trọng số nhóm phân biệt tốt giữa Đúng và Sai
-        sd_orig = self.sub_dists(q)
-        _, groups_orig = self.combine(sd_orig, w_base)
-        w_new = {}
-        for g in groups_orig:
-            d_rel = float(groups_orig[g][rel_indices].mean()) if rel_indices else 1.0
-            d_irrel = float(groups_orig[g][irrel_indices].mean()) if irrel_indices else float(np.median(groups_orig[g]))
-            ratio = np.clip((d_irrel + 0.1) / (d_rel + 0.1), 0.5, 2.5)
-            w_new[g] = w_base[g] * float(ratio)
-        tot_w = max(sum(w_new.values()), EPS)
-        w_new = {g: round(v / tot_w, 4) for g, v in w_new.items()}
-
-        res = self.search(q_new, k=k, w=w_new, exclude_id=exclude_id)
-        return res, q_new, w_new
